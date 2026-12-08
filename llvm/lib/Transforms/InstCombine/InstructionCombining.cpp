@@ -3151,11 +3151,16 @@ Value *InstCombiner::getFreelyInvertedImpl(Value *V, bool WillInvertAllUses,
   return nullptr;
 }
 
-/// Return true if we should canonicalize the gep to an i8 ptradd.
-static bool shouldCanonicalizeGEPToPtrAdd(GetElementPtrInst &GEP) {
+/// Return true if we should canonicalize the gep to a ptradd (a gep over the
+/// byte-sized integer type, which is i8 unless the DataLayout says otherwise).
+static bool shouldCanonicalizeGEPToPtrAdd(GetElementPtrInst &GEP,
+                                          const DataLayout &DL) {
   Value *PtrOp = GEP.getOperand(0);
   Type *GEPEltType = GEP.getSourceElementType();
-  if (GEPEltType->isIntegerTy(8))
+  // Already a ptradd. CreatePtrAdd uses the byte-sized type, so checking for
+  // i8 here would rewrite e.g. a gep i32 into itself forever when bytes are
+  // 32 bits wide.
+  if (GEPEltType->isIntegerTy(DL.getByteWidth()))
     return false;
 
   // Canonicalize scalable GEPs to an explicit offset using the llvm.vscale
@@ -3378,7 +3383,7 @@ Instruction *InstCombinerImpl::visitGetElementPtrInst(GetElementPtrInst &GEP) {
                                     GEP.getNoWrapFlags()));
   }
 
-  if (shouldCanonicalizeGEPToPtrAdd(GEP)) {
+  if (shouldCanonicalizeGEPToPtrAdd(GEP, DL)) {
     Value *Offset = EmitGEPOffset(cast<GEPOperator>(&GEP));
     Value *NewGEP =
         Builder.CreatePtrAdd(PtrOp, Offset, "", GEP.getNoWrapFlags());
