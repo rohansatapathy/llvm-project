@@ -32,6 +32,7 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
   using namespace TargetOpcode;
 
   const LLT s1 = LLT::scalar(1);
+  const LLT s8 = LLT::scalar(8);
   const LLT s16 = LLT::scalar(16);
   const LLT s32 = LLT::scalar(32);
   const LLT s64 = LLT::scalar(64);
@@ -43,9 +44,14 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
 
   // LC2K's only integer type is a 32-bit word: char/short/int are all 32
   // bits wide at the Clang target level, so the frontend never produces
-  // narrower integer types for real source programs. Anything narrower than
-  // s32 is deliberately left with no rule below, so legalization fails
-  // loudly if it's ever produced instead of being silently miscompiled.
+  // narrower integer types itself. The optimizer still does, though:
+  // InstCombine shrinks to i8/i16 ("desirable" widths) regardless of the
+  // DataLayout's native integer widths, CorrelatedValuePropagation narrows
+  // div/rem by known value range, SimplifyCFG builds i8 switch lookup
+  // tables, etc. Every integer operation is therefore widened to s32 here
+  // (clampScalar/minScalar), and the s8/s16 <-> s32 conversions that
+  // widening produces are handled by the G_TRUNC/G_*EXT/G_SEXT_INREG rules
+  // below.
 
   // p0 is included alongside s32 (like G_IMPLICIT_DEF below): a
   // null-pointer literal (`ptr == 0`, `ptr == NULL`, a default-initialized
@@ -126,9 +132,13 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
       .clampScalar(0, s32, s32);
 
   // LC2K has no multiply or divide/remainder hardware. These are lowered to
-  // calls to the standard compiler-rt/libgcc runtime routines.
+  // calls to the standard compiler-rt/libgcc runtime routines. Narrower
+  // types (e.g. CorrelatedValuePropagation's range-based div/rem narrowing)
+  // are widened to s32 first, with operands sign- or zero-extended to match
+  // the opcode's signedness.
   getActionDefinitionsBuilder({G_MUL, G_SDIV, G_UDIV, G_SREM, G_UREM})
-      .libcallFor({s32, s64});
+      .libcallFor({s32, s64})
+      .minScalar(0, s32);
 
   // LC2K has no shift instructions at all. 32-bit shifts are lowered to
   // calls to LC2K-specific runtime routines via legalizeCustom below. There's
@@ -179,31 +189,52 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
       .legalFor({{s32, s1}, {p0, s1}})
       .clampScalar(0, s32, s32);
 
-  // Needed to convert s32 ICmp results down to nominal s1, or s64 down to s32.
+  // Truncating s32 to s1/s8/s16 is a no-op copy at selection time: every
+  // value lives in a full word, and whatever consumes the narrow value
+  // either ignores the high bits (G_ANYEXT, stores) or re-establishes them
+  // itself (G_ZEXT/G_SEXT below). Truncating from s64 takes the low word
+  // (see legalizeTrunc).
   getActionDefinitionsBuilder(G_TRUNC)
-      .legalFor({{s1, s32}})
-      .customFor({{s32, s64}});
+      .legalFor({{s1, s32}, {s8, s32}, {s16, s32}})
+      .customIf(LegalityPredicates::typeIs(1, s64));
 
-  // Extending s1 to s32 is deferred to isel; extending to s64 (whether from
-  // s32 or straight from s1) is custom-lowered by combining with 0
-  // (ZEXT/ANYEXT) or arithmetic sign-shift (SEXT) -- see legalizeExt, which
-  // widens an s1 source to s32 first via the legal {s32, s1} case above.
-  getActionDefinitionsBuilder({G_ZEXT, G_SEXT, G_ANYEXT})
+  // Extending s1 to s32 is deferred to isel (s1 values are canonical 0/1).
+  // An s8/s16 value's high bits are undefined, so G_ANYEXT of one is a no-op
+  // copy, while G_ZEXT/G_SEXT re-establish the high bits with a mask or a
+  // G_SEXT_INREG. Extending to s64 (from any narrower source) is
+  // custom-lowered by combining with 0 (ZEXT/ANYEXT) or an arithmetic
+  // sign-shift (SEXT). See legalizeExt for both.
+  getActionDefinitionsBuilder(G_ANYEXT)
+      .legalFor({{s32, s1}, {s32, s8}, {s32, s16}})
+      .customFor({{s64, s32}, {s64, s16}, {s64, s8}, {s64, s1}});
+  getActionDefinitionsBuilder({G_ZEXT, G_SEXT})
       .legalFor({{s32, s1}})
-      .customFor({{s64, s32}, {s64, s1}});
+      .customFor({{s32, s8},
+                  {s32, s16},
+                  {s64, s32},
+                  {s64, s16},
+                  {s64, s8},
+                  {s64, s1}});
+
+  // Produced by the legalizer itself when it combines sext(trunc x) (e.g.
+  // from widening a narrow G_SDIV) and by legalizeExt. Lowered without
+  // shifts, which are libcalls on LC2K -- see legalizeSExtInReg.
+  getActionDefinitionsBuilder(G_SEXT_INREG).customFor({s32});
 
   // G_FREEZE has no corresponding LC2K instruction -- it's a pure IR/MIR
   // concept (an arbitrary but well-defined value standing in for
   // poison/undef) that's always a no-op copy at selection time, for any
   // type LC2K actually has a register class for.
-  getActionDefinitionsBuilder(G_FREEZE).legalFor({s1, s32, p0});
+  getActionDefinitionsBuilder(G_FREEZE)
+      .legalFor({s1, s32, p0})
+      .minScalar(0, s32);
 
-  // No sub-word memory types exist on LC2K (see the s32-only note above),
-  // and this target has no GISel combiner pipeline to fold shl+ashr pairs
-  // into G_SEXT_INREG, so none of these should ever be generated. Marked
-  // explicitly unsupported rather than left with no rule at all so that
-  // failure is immediate rather than routed through the (unused) legacy
-  // legalizer fallback.
+  // Every memory type is a whole 32-bit "byte" on LC2K (see the
+  // DataLayout), so an i8/i16 load is just an anyext G_LOAD of the word and
+  // sign/zero-extending loads are never formed. Marked explicitly
+  // unsupported rather than left with no rule at all so that failure is
+  // immediate rather than routed through the (unused) legacy legalizer
+  // fallback.
   //
   // G_BITCAST is here too: MachineVerifier hard-rejects any bitcast whose
   // types disagree on pointer-ness (see G_BITCAST handling in
@@ -211,7 +242,7 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
   // could offer -- s32 <-> p0 -- can never legally exist. There is no
   // reachable legal use of G_BITCAST until a same-"shape" type (e.g. a
   // future float32) exists to pair with s32.
-  getActionDefinitionsBuilder({G_SEXT_INREG, G_SEXTLOAD, G_ZEXTLOAD, G_BITCAST})
+  getActionDefinitionsBuilder({G_SEXTLOAD, G_ZEXTLOAD, G_BITCAST})
       .unsupported();
 
   // The generic expansions for these all bottom out in G_ADD/G_SUB (already
@@ -381,10 +412,12 @@ LC2KLegalizerInfo::LC2KLegalizerInfo(const LC2KSubtarget &ST)
   // everywhere else in this file.
   getActionDefinitionsBuilder({G_FPTOSI, G_FPTOUI})
       .libcallFor({{s32, s32}, {s32, s64}, {s64, s32}, {s64, s64}})
-      .clampScalar(1, s32, s64);
+      .clampScalar(1, s32, s64)
+      .minScalar(0, s32);
   getActionDefinitionsBuilder({G_SITOFP, G_UITOFP})
       .libcallFor({{s32, s32}, {s64, s32}, {s32, s64}, {s64, s64}})
-      .clampScalar(0, s32, s64);
+      .clampScalar(0, s32, s64)
+      .minScalar(1, s32);
 }
 
 bool LC2KLegalizerInfo::legalizeCustom(
@@ -405,6 +438,8 @@ bool LC2KLegalizerInfo::legalizeCustom(
     return legalizeExt(Helper, MI);
   case TargetOpcode::G_TRUNC:
     return legalizeTrunc(Helper, MI);
+  case TargetOpcode::G_SEXT_INREG:
+    return legalizeSExtInReg(Helper, MI);
   case TargetOpcode::G_FCONSTANT:
     return legalizeFConstant(Helper, MI);
   case TargetOpcode::G_BRJT:
@@ -608,10 +643,27 @@ bool LC2KLegalizerInfo::legalizeExt(LegalizerHelper &Helper,
   Register Src = MI.getOperand(1).getReg();
   unsigned Opc = MI.getOpcode();
 
-  // A source narrower than s32 (i.e. s1, from e.g. an i1->i64 zext/sext)
-  // needs widening to s32 first: {s32, s1} is legal (handled directly by
-  // instruction selection), but the merge below assumes both halves it's
-  // combining are already s32.
+  // s8/s16 -> s32: the source's bits above its width are undefined, so
+  // reinterpret it as a word (legal no-op G_ANYEXT) and then re-establish
+  // the high bits.
+  if (MRI.getType(Dst) == S32) {
+    unsigned SrcBits = MRI.getType(Src).getSizeInBits();
+    assert(SrcBits > 1 && SrcBits < 32 && "unexpected custom extension");
+    auto Any = MIRBuilder.buildAnyExt(S32, Src);
+    if (Opc == TargetOpcode::G_SEXT)
+      MIRBuilder.buildSExtInReg(Dst, Any, SrcBits);
+    else
+      MIRBuilder.buildAnd(
+          Dst, Any,
+          MIRBuilder.buildConstant(S32, maskTrailingOnes<uint32_t>(SrcBits)));
+    MI.eraseFromParent();
+    return true;
+  }
+
+  // A source narrower than s32 (from e.g. an i1/i8->i64 zext/sext) needs
+  // extending to s32 first: s32 <- s1 is legal (handled directly by
+  // instruction selection) and s32 <- s8/s16 is handled above, but the
+  // merge below assumes both halves it's combining are already s32.
   if (MRI.getType(Src) != S32) {
     Register Widened = MRI.createGenericVirtualRegister(S32);
     MIRBuilder.buildInstr(Opc, {Widened}, {Src});
@@ -640,8 +692,47 @@ bool LC2KLegalizerInfo::legalizeTrunc(LegalizerHelper &Helper,
   Register Dst = MI.getOperand(0).getReg();
   Register Src = MI.getOperand(1).getReg();
 
+  // s64 -> s32 is just the low word; anything narrower truncates the low
+  // word further (legal for every narrower type, see the G_TRUNC rule).
+  Register Lo = MRI.getType(Dst) == S32
+                    ? Dst
+                    : MRI.createGenericVirtualRegister(S32);
   Register DeadHi = MRI.createGenericVirtualRegister(S32);
-  MIRBuilder.buildUnmerge({Dst, DeadHi}, Src);
+  MIRBuilder.buildUnmerge({Lo, DeadHi}, Src);
+  if (Lo != Dst)
+    MIRBuilder.buildTrunc(Dst, Lo);
+  MI.eraseFromParent();
+  return true;
+}
+
+bool LC2KLegalizerInfo::legalizeSExtInReg(LegalizerHelper &Helper,
+                                          MachineInstr &MI) const {
+  // The generic expansion is (x << (32 - N)) >>s (32 - N): two shift
+  // libcalls on LC2K. Instead, isolate the low N bits and flip-then-subtract
+  // the sign bit S = 1 << (N - 1):
+  //   ((x & (2^N - 1)) ^ S) - S
+  // If bit N-1 is clear, the xor sets it and the subtract clears it again;
+  // if it's set, the xor clears it and the subtract borrows through every
+  // higher bit, yielding the sign-extended value. AND/XOR/SUB are all
+  // short inline NAND/ADD sequences.
+  MachineIRBuilder &MIRBuilder = Helper.MIRBuilder;
+  LLT S32 = LLT::scalar(32);
+  Register Dst = MI.getOperand(0).getReg();
+  Register Src = MI.getOperand(1).getReg();
+  unsigned Bits = MI.getOperand(2).getImm();
+
+  if (Bits >= 32) {
+    MIRBuilder.buildCopy(Dst, Src);
+    MI.eraseFromParent();
+    return true;
+  }
+
+  auto Mask =
+      MIRBuilder.buildConstant(S32, maskTrailingOnes<uint32_t>(Bits));
+  auto SignBit = MIRBuilder.buildConstant(S32, uint32_t(1) << (Bits - 1));
+  auto Low = MIRBuilder.buildAnd(S32, Src, Mask);
+  auto Flipped = MIRBuilder.buildXor(S32, Low, SignBit);
+  MIRBuilder.buildSub(Dst, Flipped, SignBit);
   MI.eraseFromParent();
   return true;
 }

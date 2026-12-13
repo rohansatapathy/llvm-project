@@ -547,8 +547,9 @@ bool LC2KInstructionSelector::selectSelect(MachineInstr &I) const {
 }
 
 bool LC2KInstructionSelector::selectTrunc(MachineInstr &I) const {
-  // Only ever used to narrow an s32 relational-icmp libcall result back to
-  // nominal s1; both are stored as a full word, so this is a no-op copy.
+  // s32 -> s1/s8/s16 (e.g. an s32 relational-icmp libcall result back to
+  // nominal s1, or an operand of a narrow op the legalizer widened). Every
+  // value is stored as a full word, so this is a no-op copy.
   Register Dst = I.getOperand(0).getReg();
   Register Src = I.getOperand(1).getReg();
   constrain(BuildMI(*I.getParent(), I, I.getDebugLoc(),
@@ -561,7 +562,10 @@ bool LC2KInstructionSelector::selectTrunc(MachineInstr &I) const {
 bool LC2KInstructionSelector::selectZExtAnyExt(MachineInstr &I) const {
   // s1 values are always materialized as canonical 0/1 in a full word (see
   // selectICmp), so both a zero-extension and an "any" extension of one are
-  // already correct as-is: a no-op copy.
+  // already correct as-is: a no-op copy. The only other legal case, G_ANYEXT
+  // from s8/s16, leaves the high bits undefined by definition, so it's a
+  // no-op copy too (G_ZEXT/G_SEXT from s8/s16 are lowered by the
+  // legalizer).
   //
   // COPY has no fixed register class in its MCInstrDesc, so constrain()
   // (constrainSelectedInstRegOperands) is a no-op on both of its operands --

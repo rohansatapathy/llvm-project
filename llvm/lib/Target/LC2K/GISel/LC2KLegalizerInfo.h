@@ -35,6 +35,7 @@ private:
   bool legalizeVAStart(LegalizerHelper &Helper, MachineInstr &MI) const;
   bool legalizeExt(LegalizerHelper &Helper, MachineInstr &MI) const;
   bool legalizeTrunc(LegalizerHelper &Helper, MachineInstr &MI) const;
+  bool legalizeSExtInReg(LegalizerHelper &Helper, MachineInstr &MI) const;
   bool legalizeFConstant(LegalizerHelper &Helper, MachineInstr &MI) const;
   bool legalizeBRJT(LegalizerHelper &Helper, MachineInstr &MI) const;
   bool legalizeConstant(LegalizerHelper &Helper, MachineInstr &MI,
