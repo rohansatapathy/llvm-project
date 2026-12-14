@@ -861,6 +861,11 @@ void AsmPrinter::emitGlobalVariable(const GlobalVariable *GV,
   const DataLayout &DL = GV->getDataLayout();
   // Every consumer of Size below is an MC-level API, which counts 8-bit bytes.
   uint64_t Size = toMCBytes(DL, GV->getGlobalSize(DL));
+  // One DataLayout byte: the smallest size a global can be given an address
+  // of its own with.
+  const uint64_t MinSize = toMCBytes(DL, 1);
+  if (Size == 0 && MAI.padsZeroSizedGlobals())
+    Size = MinSize; // emitGlobalConstant pads the data to match.
 
   // If the alignment is specified, we *must* obey it.  Overaligning a global
   // with a specified alignment is a prompt way to break globals emitted to
@@ -882,7 +887,7 @@ void AsmPrinter::emitGlobalVariable(const GlobalVariable *GV,
 
   // Handle common symbols
   if (GVKind.isCommon()) {
-    if (Size == 0) Size = 1;   // .comm Foo, 0 is undefined, avoid it.
+    if (Size == 0) Size = MinSize; // .comm Foo, 0 is undefined, avoid it.
     // .comm _foo, 42, 4
     OutStreamer->emitCommonSymbol(GVSym, Size, Alignment);
     return;
@@ -895,7 +900,7 @@ void AsmPrinter::emitGlobalVariable(const GlobalVariable *GV,
   // zerofill directive, do so here.
   if (GVKind.isBSS() && MAI.isMachO() && TheSection->isBssSection()) {
     if (Size == 0)
-      Size = 1; // zerofill of 0 bytes is undefined.
+      Size = MinSize; // zerofill of 0 bytes is undefined.
     emitLinkage(GV, GVSym);
     // .zerofill __DATA, __bss, _foo, 400, 5
     OutStreamer->emitZerofill(TheSection, GVSym, Size, Alignment);
@@ -907,7 +912,7 @@ void AsmPrinter::emitGlobalVariable(const GlobalVariable *GV,
   if (GVKind.isBSSLocal() &&
       getObjFileLowering().getBSSSection() == TheSection) {
     if (Size == 0)
-      Size = 1; // .comm Foo, 0 is undefined, avoid it.
+      Size = MinSize; // .comm Foo, 0 is undefined, avoid it.
 
     // Use .lcomm only if it supports user-specified alignment.
     // Otherwise, while it would still be correct to use .lcomm in some
@@ -4681,10 +4686,10 @@ void AsmPrinter::emitGlobalConstant(const DataLayout &DL, const Constant *CV,
   uint64_t Size = DL.getTypeAllocSize(CV->getType());
   if (Size)
     emitGlobalConstantImpl(DL, CV, *this, nullptr, 0, AliasList);
-  else if (MAI.hasSubsectionsViaSymbols()) {
+  else if (MAI.hasSubsectionsViaSymbols() || MAI.padsZeroSizedGlobals()) {
     // If the global has zero size, emit a single byte so that two labels don't
     // look like they are at the same location.
-    OutStreamer->emitIntValue(0, 1);
+    OutStreamer->emitIntValue(0, toMCBytes(DL, 1));
   }
   if (!AliasList)
     return;
