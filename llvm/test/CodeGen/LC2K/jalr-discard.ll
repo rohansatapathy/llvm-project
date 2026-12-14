@@ -9,11 +9,11 @@
 ; value.
 
 define i32 @ret_value(i32 %a, i32 %b) {
-; EECS470-LABEL: ret_value
+; EECS470-LABEL: .type ret_value, @function
 ; EECS470-NEXT:  add 1 2 1
 ; EECS470-NEXT:  jalr 15 2
 ;
-; PHOBOS-LABEL: ret_value
+; PHOBOS-LABEL: .type ret_value, @function
 ; PHOBOS-NEXT:  add 1 2 1
 ; PHOBOS-NEXT:  jalr 15 0
   %s = add i32 %a, %b
@@ -21,19 +21,19 @@ define i32 @ret_value(i32 %a, i32 %b) {
 }
 
 define void @ret_void() {
-; EECS470-LABEL: ret_void
+; EECS470-LABEL: .type ret_void, @function
 ; EECS470-NEXT:  jalr 15 {{[1-9][0-9]*}}
 ;
-; PHOBOS-LABEL: ret_void
+; PHOBOS-LABEL: .type ret_void, @function
 ; PHOBOS-NEXT:  jalr 15 0
   ret void
 }
 
 define void @indirect(ptr %p) {
-; EECS470-LABEL: indirect
+; EECS470-LABEL: .type indirect, @function
 ; EECS470-NEXT:  jalr 1 {{[1-9][0-9]*}}
 ;
-; PHOBOS-LABEL: indirect
+; PHOBOS-LABEL: .type indirect, @function
 ; PHOBOS-NEXT:  jalr 1 0
   indirectbr ptr %p, [label %a, label %b]
 a:

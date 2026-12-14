@@ -9,6 +9,7 @@
 #ifndef LLVM_LIB_TARGET_LC2K_MCTARGETDESC_LC2KTARGETSTREAMER_H
 #define LLVM_LIB_TARGET_LC2K_MCTARGETDESC_LC2KTARGETSTREAMER_H
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/MC/MCCodeEmitter.h"
 #include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCStreamer.h"
@@ -36,7 +37,18 @@ private:
   // For buffering inline labels.
   MCSymbol *CurrentLabel = nullptr;
 
-  void emitPendingLabel();
+  // Number of words (instructions and .fills) printed so far, and the word
+  // each label was placed at, so .size can be printed for a function from its
+  // start and end labels. Code all comes before data, so the difference of two
+  // positions is the number of words between them.
+  uint64_t WordsEmitted = 0;
+  DenseMap<const MCSymbol *, uint64_t> LabelWord;
+
+  // Call before printing each word: prints the pending label, if any, at the
+  // start of the line and counts the word.
+  void beginWord();
+
+  void printSizeDirective(const MCSymbol *Symbol, uint64_t Words);
 
   void emitCommentsAndEOL();
 

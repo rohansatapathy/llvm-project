@@ -5,12 +5,12 @@
 ; NAND-only sequences on CPUs without it (phobos).
 
 define i32 @or_regs(i32 %a, i32 %b) {
-; NOR-LABEL: or_regs
+; NOR-LABEL: .type or_regs, @function
 ; NOR-NEXT:  nor 1 2 1
 ; NOR-NEXT:  nor 1 1 1
 ; NOR-NEXT:  jalr 15 2
 ;
-; NAND-LABEL: or_regs
+; NAND-LABEL: .type or_regs, @function
 ; NAND-NEXT:  nand 2 2 2
 ; NAND-NEXT:  nand 1 1 1
 ; NAND-NEXT:  nand 1 2 1
@@ -20,11 +20,11 @@ define i32 @or_regs(i32 %a, i32 %b) {
 }
 
 define i32 @nor_regs(i32 %a, i32 %b) {
-; NOR-LABEL: nor_regs
+; NOR-LABEL: .type nor_regs, @function
 ; NOR-NEXT:  nor 1 2 1
 ; NOR-NEXT:  jalr 15 2
 ;
-; NAND-LABEL: nor_regs
+; NAND-LABEL: .type nor_regs, @function
 ; NAND-NEXT:  nand 2 2 2
 ; NAND-NEXT:  nand 1 1 1
 ; NAND-NEXT:  nand 1 2 1

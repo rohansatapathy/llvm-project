@@ -50,15 +50,26 @@ bool LC2KAsmStreamer::emitSymbolAttribute(MCSymbol *Symbol,
   if (Attribute == MCSA_Local)
     return true;
 
-  // Symbol types are not printed; they only reach object files written
-  // directly.
+  StringRef Type;
   switch (Attribute) {
   case MCSA_ELF_TypeFunction:
+    Type = "function";
+    break;
   case MCSA_ELF_TypeObject:
+    Type = "object";
+    break;
   case MCSA_ELF_TypeNoType:
-    return true;
+    Type = "notype";
+    break;
   default:
     break;
+  }
+  if (!Type.empty()) {
+    OS << "\t.type\t";
+    Symbol->print(OS, MAI);
+    OS << ", @" << Type;
+    emitEOL();
+    return true;
   }
 
   if (Attribute == MCSA_Global)
@@ -86,6 +97,9 @@ void LC2KAsmStreamer::emitCommonSymbol(MCSymbol *Symbol, uint64_t Size,
   // the smallest unit LC2K can address.
   emitLabel(Symbol);
   emitZeros(alignTo(Size, 4));
+  // The object streamer sizes common symbols itself, so AsmPrinter emits no
+  // .size for them.
+  printSizeDirective(Symbol, divideCeil(Size, 4));
 }
 
 void LC2KAsmStreamer::emitFill(const MCExpr &NumBytes, uint64_t FillValue,
@@ -133,7 +147,7 @@ void LC2KAsmStreamer::emitFill(const MCExpr &NumValues, int64_t Size,
   CurrentSection = Section::Data;
 
   for (int64_t i = 0; i < NumValuesRes; i++) {
-    emitPendingLabel();
+    beginWord();
     OS << "\t.fill\t" << Expr;
     emitEOL();
   }
@@ -156,7 +170,7 @@ void LC2KAsmStreamer::emitValueImpl(const MCExpr *Value, unsigned Size,
 
   CurrentSection = Section::Data;
 
-  emitPendingLabel();
+  beginWord();
   OS << "\t.fill\t";
   MAI->printExpr(OS, *Value);
   emitEOL();
@@ -198,7 +212,7 @@ void LC2KAsmStreamer::emitInstruction(const MCInst &Inst,
   if (CurrentSection != Section::Text)
     report_fatal_error("Instructions must come before .fills");
 
-  emitPendingLabel();
+  beginWord();
   InstPrinter->printInst(&Inst, 0, "", STI, OS);
   emitEOL();
 }
@@ -209,9 +223,11 @@ void LC2KAsmStreamer::emitLabel(MCSymbol *Symbol, SMLoc Loc) {
 
   MCStreamer::emitLabel(Symbol, Loc);
   CurrentLabel = Symbol;
+  LabelWord[Symbol] = WordsEmitted;
 }
 
-void LC2KAsmStreamer::emitPendingLabel() {
+void LC2KAsmStreamer::beginWord() {
+  ++WordsEmitted;
   if (CurrentLabel == nullptr)
     return;
 
@@ -224,17 +240,40 @@ void LC2KAsmStreamer::emitPendingLabel() {
   CurrentLabel = nullptr;
 }
 
+void LC2KAsmStreamer::printSizeDirective(const MCSymbol *Symbol,
+                                         uint64_t Words) {
+  // .size takes words; the assembler stores the size in 8-bit bytes.
+  OS << "\t.size\t";
+  Symbol->print(OS, MAI);
+  OS << ", " << Words;
+  emitEOL();
+}
+
 void LC2KAsmStreamer::emitELFSize(MCSymbol *Symbol, const MCExpr *Value) {
-  // Sizes are not printed. AsmPrinter sizes a function as
-  // "end label - start label" and emits the end label just before this call.
-  // Nothing follows that label for it to sit on, and the format cannot
-  // express a bare label, so drop it when this size is its only use.
-  const auto *Sub = dyn_cast<MCBinaryExpr>(Value);
-  if (!Sub || Sub->getOpcode() != MCBinaryExpr::Sub || !CurrentLabel)
+  // AsmPrinter sizes a function as "end label - start label", emitting the
+  // end label just before this call. LC2K assembly can't express a label
+  // with no line after it, so print the size as the number of words between
+  // the two labels, and drop the end label when this size is its only use.
+  if (const auto *Sub = dyn_cast<MCBinaryExpr>(Value);
+      Sub && Sub->getOpcode() == MCBinaryExpr::Sub) {
+    const auto *End = dyn_cast<MCSymbolRefExpr>(Sub->getLHS());
+    const auto *Start = dyn_cast<MCSymbolRefExpr>(Sub->getRHS());
+    if (!End || !Start)
+      return;
+    auto EndIt = LabelWord.find(&End->getSymbol());
+    auto StartIt = LabelWord.find(&Start->getSymbol());
+    if (EndIt != LabelWord.end() && StartIt != LabelWord.end() &&
+        EndIt->second >= StartIt->second)
+      printSizeDirective(Symbol, EndIt->second - StartIt->second);
+    if (&End->getSymbol() == CurrentLabel && CurrentLabel->isTemporary())
+      CurrentLabel = nullptr;
     return;
-  const auto *End = dyn_cast<MCSymbolRefExpr>(Sub->getLHS());
-  if (End && &End->getSymbol() == CurrentLabel && CurrentLabel->isTemporary())
-    CurrentLabel = nullptr;
+  }
+
+  // Everything else (global variables) is a constant size in 8-bit bytes.
+  int64_t Bytes;
+  if (Value->evaluateAsAbsolute(Bytes) && Bytes >= 0)
+    printSizeDirective(Symbol, divideCeil(Bytes, 4));
 }
 
 void LC2KAsmStreamer::finishImpl() {

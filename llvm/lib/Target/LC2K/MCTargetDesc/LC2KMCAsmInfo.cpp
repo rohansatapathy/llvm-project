@@ -43,10 +43,12 @@ LC2KELFMCAsmInfo::LC2KELFMCAsmInfo(const Triple &T,
 
   HasFunctionAlignment = false;
   HasPreferredAlignment = false;
-  // Lets AsmPrinter give ELF symbols a type and size. The assembler accepts
-  // .type and .size (in words), but LC2KAsmStreamer does not print them, so
-  // they only reach object files written directly.
+  // Lets AsmPrinter give ELF symbols a type and size. LC2KAsmStreamer prints
+  // .size in words, which the assembler converts back to 8-bit bytes.
   HasDotTypeDotSizeDirective = true;
+  // An LC2K label must sit on an instruction or .fill line, so a zero-sized
+  // global is given one word.
+  PadsZeroSizedGlobals = true;
   HasSingleParameterDotFile = false;
 
   LabelSuffix = "";

@@ -7,7 +7,7 @@
 ; materialization plus the general four-NAND XOR circuit.
 
 define i32 @not_rhs(i32 %x) {
-; CHECK-LABEL: not_rhs
+; CHECK-LABEL: .type not_rhs, @function
 ; CHECK-NEXT:  nand 1 1 1
 ; EECS470-NEXT: jalr 15 2
 ; PHOBOS-NEXT:  jalr 15 0
@@ -21,7 +21,7 @@ define i32 @not_rhs(i32 %x) {
 ; combiner to canonicalize constants to the RHS (commute_constant_to_rhs), so
 ; this still falls through to the general XOR pattern.
 define i32 @not_lhs(i32 %x) {
-; CHECK-LABEL: not_lhs
+; CHECK-LABEL: .type not_lhs, @function
 ; CHECK-NEXT:  addi 0 {{[0-9]+}} -1
 ; CHECK-COUNT-4: nand
 ; EECS470-NEXT: jalr 15 2
@@ -33,7 +33,7 @@ define i32 @not_lhs(i32 %x) {
 ; ~(a | b) must still use the more specific single-NOR pattern. phobos has
 ; no NOR, so it is OR's three-NAND fallback plus the NOT.
 define i32 @nor(i32 %a, i32 %b) {
-; CHECK-LABEL: nor
+; CHECK-LABEL: .type nor, @function
 ; EECS470-NEXT: nor 1 2 1
 ; EECS470-NEXT: jalr 15 2
 ; PHOBOS-NEXT:  nand 2 2 2
@@ -48,7 +48,7 @@ define i32 @nor(i32 %a, i32 %b) {
 
 ; A non-constant XOR still uses the general four-NAND circuit.
 define i32 @xor(i32 %a, i32 %b) {
-; CHECK-LABEL: xor
+; CHECK-LABEL: .type xor, @function
 ; CHECK-COUNT-4: nand
 ; EECS470-NEXT: jalr 15 2
 ; PHOBOS-NEXT:  jalr 15 0

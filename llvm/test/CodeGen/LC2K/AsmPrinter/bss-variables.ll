@@ -22,17 +22,29 @@
 @d = internal global i32 0
 @arr = global [3 x i32] zeroinitializer
 
-; Each global gets one .fill per word.
-; ASM:      .globl a
+; Each global gets one .fill per word, and a .size in words. Internal ones
+; (c, d) take AsmPrinter's .local + .comm path, which the streamer turns into
+; .fills and a .size itself.
+; ASM:      .type a, @object
+; ASM-NEXT: .globl a
 ; ASM-NEXT: a .fill 0
+; ASM-NEXT: .size a, 1
+; ASM-NEXT: .type b, @object
 ; ASM-NEXT: .globl b
 ; ASM-NEXT: b .fill 0
+; ASM-NEXT: .size b, 1
+; ASM-NEXT: .type c, @object
 ; ASM-NEXT: c .fill 0
+; ASM-NEXT: .size c, 1
+; ASM-NEXT: .type d, @object
 ; ASM-NEXT: d .fill 0
+; ASM-NEXT: .size d, 1
+; ASM-NEXT: .type arr, @object
 ; ASM-NEXT: .globl arr
 ; ASM-NEXT: arr .fill 0
 ; ASM-NEXT: .fill 0
 ; ASM-NEXT: .fill 0
+; ASM-NEXT: .size arr, 3
 ; ASM-NOT:  .fill
 
 ; All words of a, b, c, d, and arr live in .bss (7 words == 28 bytes).
