@@ -99,6 +99,12 @@ protected:
   /// Default is false.
   bool HasSubsectionsViaSymbols = false;
 
+  /// True if a global variable of size zero is given one (DataLayout) byte,
+  /// so that every global has its own address and its label has data to sit
+  /// on. Needed by assembly syntaxes that cannot place a label without data
+  /// after it. Default is false.
+  bool PadsZeroSizedGlobals = false;
+
   /// True if this is a non-GNU COFF target. The COFF port of the GNU linker
   /// doesn't handle associative comdats in the way that we would like to use
   /// them.
@@ -466,6 +472,8 @@ public:
   bool isStackGrowthDirectionUp() const { return StackGrowsUp; }
 
   bool hasSubsectionsViaSymbols() const { return HasSubsectionsViaSymbols; }
+
+  bool padsZeroSizedGlobals() const { return PadsZeroSizedGlobals; }
 
   // Data directive accessors.
 
