@@ -52,6 +52,9 @@ class LC2KAsmParser : public MCTargetAsmParser {
 
   ParseStatus parseDirective(AsmToken DirectiveID) override;
 
+  // True if Loc is the first character of a line, i.e. not indented.
+  bool isAtLineStart(SMLoc Loc) const;
+
   // Parse the operands of ".size <label>[,] <words>" or
   // ".type <label>[,] [@|%]<function|object|notype>".
   ParseStatus parseSizeOrTypeDirective(StringRef IDVal);
@@ -260,6 +263,23 @@ static std::optional<int64_t> parseSignedInteger(AsmLexer &Lexer) {
   return Negative ? -Value : Value;
 }
 
+bool LC2KAsmParser::isAtLineStart(SMLoc Loc) const {
+  const SourceMgr &SM = Parser.getSourceManager();
+  unsigned BufferID = SM.FindBufferContainingLoc(Loc);
+  if (!BufferID)
+    return false;
+  const char *Ptr = Loc.getPointer();
+  if (Ptr == SM.getMemoryBuffer(BufferID)->getBufferStart())
+    return true;
+  return Ptr[-1] == '\n' || Ptr[-1] == '\r';
+}
+
+static std::string unindentedOpcodeError(StringRef Opcode) {
+  return ("opcode '" + Opcode +
+          "' must be indented; a word in column 0 is a label")
+      .str();
+}
+
 static std::optional<unsigned> mnemonicToOpcode(StringRef Name) {
   return StringSwitch<std::optional<unsigned>>(Name)
       .Case("add", LC2K::ADD)
@@ -301,15 +321,15 @@ bool LC2KAsmParser::checkInstrSupported(unsigned Opcode, StringRef Mnemonic,
 
 bool LC2KAsmParser::parseInstruction(ParseInstructionInfo &Info, StringRef Name,
                                      SMLoc NameLoc, OperandVector &Operands) {
-  // Check if the name field is an opcode.
-  //
-  // NOTE: This diverges from the original LC2K assembly spec since
-  // *technically* the original spec allows labels to have opcodes as names.
-  // This parser disallows that condition because (1) handling that case
-  // is AFAIK impossible without writing a new AsmParser subclass (e.g.
-  // HLASMAsmParser) and (2) having a label be the name of an opcode is
-  // silly anyways.
+  // Check if the name field is an opcode or a label.
   std::optional<unsigned> MaybeOpcode = mnemonicToOpcode(Name);
+  if (MaybeOpcode && isAtLineStart(NameLoc)) {
+    // String in first column is a label, so next operand must be opcode
+    // according to LC2K assembly spec.
+    if (Lexer.isNot(AsmToken::Identifier))
+      return Error(NameLoc, unindentedOpcodeError(Name));
+    MaybeOpcode = std::nullopt;
+  }
 
   if (!MaybeOpcode.has_value()) {
     // The "Name" field is actually a label, emit the label first, then
@@ -558,6 +578,10 @@ ParseStatus LC2KAsmParser::parseDirective(AsmToken DirectiveID) {
   SMLoc IDLoc = DirectiveID.getLoc();
 
   if (IDVal == ".fill") {
+    // .fill must be indented.
+    if (isAtLineStart(IDLoc))
+      return Error(IDLoc, unindentedOpcodeError(IDVal)), ParseStatus::Failure;
+
     SMLoc ValueLoc = Lexer.getLoc();
     const MCExpr *ValueExpr;
 
