@@ -316,21 +316,31 @@ SectionKind TargetLoweringObjectFile::getKindForGlobal(const GlobalObject *GO,
       if (!GVar->hasGlobalUnnamedAddr())
         return SectionKind::getReadOnly();
 
+      // Section entry sizes are in 8-bit bytes, while DataLayout sizes are in
+      // DataLayout bytes, which may be wider (see the 'b:' DataLayout spec).
+      const DataLayout &DL = GVar->getDataLayout();
+      auto ToMCBytes = [&](uint64_t DLBytes) {
+        return DLBytes * (DL.getByteWidth() / 8);
+      };
+
       // If initializer is a null-terminated string, put it in a "cstring"
-      // section of the right width.
+      // section of the width of one character in memory.
       if (ArrayType *ATy = dyn_cast<ArrayType>(C->getType())) {
         if (IntegerType *ITy =
               dyn_cast<IntegerType>(ATy->getElementType())) {
           if ((ITy->getBitWidth() == 8 || ITy->getBitWidth() == 16 ||
                ITy->getBitWidth() == 32) &&
               IsNullTerminatedString(C)) {
-            if (ITy->getBitWidth() == 8)
+            switch (ToMCBytes(DL.getTypeAllocSize(ITy))) {
+            case 1:
               return SectionKind::getMergeable1ByteCString();
-            if (ITy->getBitWidth() == 16)
+            case 2:
               return SectionKind::getMergeable2ByteCString();
-
-            assert(ITy->getBitWidth() == 32 && "Unknown width");
-            return SectionKind::getMergeable4ByteCString();
+            case 4:
+              return SectionKind::getMergeable4ByteCString();
+            default:
+              return SectionKind::getReadOnly();
+            }
           }
         }
       }
@@ -338,8 +348,7 @@ SectionKind TargetLoweringObjectFile::getKindForGlobal(const GlobalObject *GO,
       // Otherwise, just drop it into a mergable constant section.  If we have
       // a section for this size, use it, otherwise use the arbitrary sized
       // mergable section.
-      switch (
-          GVar->getDataLayout().getTypeAllocSize(C->getType())) {
+      switch (ToMCBytes(DL.getTypeAllocSize(C->getType()))) {
       case 4:  return SectionKind::getMergeableConst4();
       case 8:  return SectionKind::getMergeableConst8();
       case 16: return SectionKind::getMergeableConst16();

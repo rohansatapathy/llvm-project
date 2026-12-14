@@ -4193,8 +4193,19 @@ static void emitGlobalAliasInline(AsmPrinter &AP, uint64_t Offset,
 static void emitGlobalConstantDataSequential(
     const DataLayout &DL, const ConstantDataSequential *CDS, AsmPrinter &AP,
     AsmPrinter::AliasMapTy *AliasList) {
+  Type *ET = CDS->getElementType();
+  // Size of one element in memory, in DataLayout bytes and in MC (8-bit)
+  // bytes. When the DataLayout byte is wider than 8 bits, an element narrower
+  // than a byte (e.g. i8 with b:32) still occupies a whole byte, so its MC
+  // size is larger than its raw data size (getElementByteSize()).
+  uint64_t ElementDLSize = DL.getTypeAllocSize(ET);
+  uint64_t ElementMCSize = toMCBytes(DL, ElementDLSize);
+  // The raw-data shortcuts below (.fill / .ascii) are only valid when the raw
+  // data has the same layout as the emitted data.
+  bool RawLayoutMatches = ElementMCSize == CDS->getElementByteSize();
+
   // See if we can aggregate this into a .fill, if so, emit it as such.
-  int Value = isRepeatedByteSequence(CDS, DL);
+  int Value = RawLayoutMatches ? isRepeatedByteSequence(CDS, DL) : -1;
   if (Value != -1) {
     uint64_t Bytes = DL.getTypeAllocSize(CDS->getType());
     // Don't emit a 1-byte object as a .fill.
@@ -4203,25 +4214,21 @@ static void emitGlobalConstantDataSequential(
   }
 
   // If this can be emitted with .ascii/.asciz, emit it as such.
-  if (CDS->isString())
+  if (RawLayoutMatches && CDS->isString())
     return AP.OutStreamer->emitBytes(CDS->getAsString());
 
   // Otherwise, emit the values in successive locations.
-  uint64_t ElementByteSize = CDS->getElementByteSize();
-  if (isa<IntegerType>(CDS->getElementType()) ||
-      isa<ByteType>(CDS->getElementType())) {
+  if (isa<IntegerType>(ET) || isa<ByteType>(ET)) {
     for (uint64_t I = 0, E = CDS->getNumElements(); I != E; ++I) {
-      emitGlobalAliasInline(AP, ElementByteSize * I, AliasList);
+      emitGlobalAliasInline(AP, ElementDLSize * I, AliasList);
       if (AP.isVerbose())
         AP.OutStreamer->getCommentOS()
             << format("0x%" PRIx64 "\n", CDS->getElementAsInteger(I));
-      AP.OutStreamer->emitIntValue(CDS->getElementAsInteger(I),
-                                   ElementByteSize);
+      AP.OutStreamer->emitIntValue(CDS->getElementAsInteger(I), ElementMCSize);
     }
   } else {
-    Type *ET = CDS->getElementType();
     for (uint64_t I = 0, E = CDS->getNumElements(); I != E; ++I) {
-      emitGlobalAliasInline(AP, ElementByteSize * I, AliasList);
+      emitGlobalAliasInline(AP, ElementDLSize * I, AliasList);
       emitGlobalConstantFP(CDS->getElementAsAPFloat(I), ET, AP);
     }
   }
