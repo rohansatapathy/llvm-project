@@ -13,6 +13,7 @@
 # non-inverted __lc2k_bitmasks table instead: NAND(x, 1 << i) is -1 exactly
 # when bit i of x is clear, so it is compared against R6 = -1.
 	.weak	__lc2k_lshr
+	.type	__lc2k_lshr, @function
 #if defined(__LC2K_CPU_EECS470__)
 __lc2k_lshr	addi	0	3	32
 	addi	0	4	0
@@ -48,3 +49,4 @@ __lc2k_lshr_done	add	0	4	1
 #else
 #error "unknown LC2K CPU"
 #endif
+	.size	__lc2k_lshr, 13

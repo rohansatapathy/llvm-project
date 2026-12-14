@@ -50,6 +50,17 @@ bool LC2KAsmStreamer::emitSymbolAttribute(MCSymbol *Symbol,
   if (Attribute == MCSA_Local)
     return true;
 
+  // Symbol types are not printed; they only reach object files written
+  // directly.
+  switch (Attribute) {
+  case MCSA_ELF_TypeFunction:
+  case MCSA_ELF_TypeObject:
+  case MCSA_ELF_TypeNoType:
+    return true;
+  default:
+    break;
+  }
+
   if (Attribute == MCSA_Global)
     OS << MAI->getGlobalDirective();
   else if (Attribute == MCSA_Weak)
@@ -211,6 +222,19 @@ void LC2KAsmStreamer::emitPendingLabel() {
   OS << MAI->getLabelSuffix();
 
   CurrentLabel = nullptr;
+}
+
+void LC2KAsmStreamer::emitELFSize(MCSymbol *Symbol, const MCExpr *Value) {
+  // Sizes are not printed. AsmPrinter sizes a function as
+  // "end label - start label" and emits the end label just before this call.
+  // Nothing follows that label for it to sit on, and the format cannot
+  // express a bare label, so drop it when this size is its only use.
+  const auto *Sub = dyn_cast<MCBinaryExpr>(Value);
+  if (!Sub || Sub->getOpcode() != MCBinaryExpr::Sub || !CurrentLabel)
+    return;
+  const auto *End = dyn_cast<MCSymbolRefExpr>(Sub->getLHS());
+  if (End && &End->getSymbol() == CurrentLabel && CurrentLabel->isTemporary())
+    CurrentLabel = nullptr;
 }
 
 void LC2KAsmStreamer::finishImpl() {

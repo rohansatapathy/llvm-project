@@ -2,6 +2,7 @@
 # ~(1 << i) for i in [0, 31]), one word per entry -- see bitmasks.S for the
 # indexing convention (word offsets, not byte offsets).
 	.globl	__lc2k_bitmasks_inv
+	.type	__lc2k_bitmasks_inv, @object
 __lc2k_bitmasks_inv	.fill	-2
 	.fill	-3
 	.fill	-5
@@ -34,3 +35,4 @@ __lc2k_bitmasks_inv	.fill	-2
 	.fill	-536870913
 	.fill	-1073741825
 	.fill	2147483647
+	.size	__lc2k_bitmasks_inv, 32

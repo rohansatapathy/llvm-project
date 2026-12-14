@@ -82,6 +82,8 @@ public:
 
   void emitLabel(MCSymbol *Symbol, SMLoc Loc = SMLoc()) override;
 
+  void emitELFSize(MCSymbol *Symbol, const MCExpr *Value) override;
+
   void finishImpl() override;
 };
 

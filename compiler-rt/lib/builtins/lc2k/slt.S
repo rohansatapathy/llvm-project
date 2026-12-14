@@ -19,6 +19,7 @@
 # exactly when bit i of x is clear, so it is compared against R6 = -1. R7 is
 # extra scratch.
 	.weak	__lc2k_slt
+	.type	__lc2k_slt, @function
 #if defined(__LC2K_CPU_EECS470__)
 __lc2k_slt	nor	1	1	3
 	nor		2	2	4
@@ -57,6 +58,7 @@ __lc2k_slt_no	addi	0	1	0
 	jalr	15	2
 __lc2k_slt_yes	addi	0	1	1
 	jalr	15	2
+	.size	__lc2k_slt, 26
 #elif defined(__LC2K_CPU_PHOBOS__)
 __lc2k_slt	nand	1	2	3
 	nand	1	3	4
@@ -87,6 +89,7 @@ __lc2k_slt_yes	addi	0	1	1
 	jalr	15	2
 __lc2k_slt_no	addi	0	1	0
 	jalr	15	2
+	.size	__lc2k_slt, 23
 #else
 #error "unknown LC2K CPU"
 #endif

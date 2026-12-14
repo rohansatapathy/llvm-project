@@ -52,6 +52,10 @@ class LC2KAsmParser : public MCTargetAsmParser {
 
   ParseStatus parseDirective(AsmToken DirectiveID) override;
 
+  // Parse the operands of ".size <label>[,] <words>" or
+  // ".type <label>[,] [@|%]<function|object|notype>".
+  ParseStatus parseSizeOrTypeDirective(StringRef IDVal);
+
   // Report an error at Loc if current CPU doesn't implement Opcode.
   bool checkInstrSupported(unsigned Opcode, StringRef Mnemonic, SMLoc Loc);
 
@@ -609,10 +613,13 @@ ParseStatus LC2KAsmParser::parseDirective(AsmToken DirectiveID) {
     return ParseStatus::Success;
   }
 
-  // LC2K doesn't support any directives except .fill, .globl and .weak, so 
-  // any other dot-prefixed word is a label, such as the compiler's .L 
-  // private symbols. Handle the statement here to suppress fallthrough paths
-  // in AsmParser.
+  if (IDVal == ".size" || IDVal == ".type")
+    return parseSizeOrTypeDirective(IDVal);
+
+  // LC2K doesn't support any directives except .fill, .globl, .weak, .size
+  // and .type, so any other dot-prefixed word is a label, such as the
+  // compiler's .L private symbols. Handle the statement here to suppress
+  // fallthrough paths in AsmParser.
   SmallVector<std::unique_ptr<MCParsedAsmOperand>, 8> Operands;
   ParseInstructionInfo Info;
   if (parseInstruction(Info, IDVal, IDLoc, Operands))
@@ -623,6 +630,57 @@ ParseStatus LC2KAsmParser::parseDirective(AsmToken DirectiveID) {
   if (matchAndEmitInstruction(IDLoc, Opcode, Operands, getStreamer(), ErrorInfo,
                               /*MatchingInlineAsm=*/false))
     return ParseStatus::Failure;
+  return ParseStatus::Success;
+}
+
+ParseStatus LC2KAsmParser::parseSizeOrTypeDirective(StringRef IDVal) {
+  AsmToken LabelToken = Lexer.getTok();
+  if (LabelToken.isNot(AsmToken::Identifier))
+    return Error(LabelToken.getLoc(), "expected label after " + IDVal),
+           ParseStatus::Failure;
+  MCSymbol *Sym = getContext().getOrCreateSymbol(LabelToken.getIdentifier());
+  Lexer.Lex();
+
+  // LC2K separates fields with whitespace; also accept the GNU comma.
+  if (Lexer.is(AsmToken::Comma))
+    Lexer.Lex();
+
+  SMLoc ValueLoc = Lexer.getLoc();
+
+  if (IDVal == ".size") {
+    // The size is given in words, the unit LC2K addresses memory in, but ELF
+    // symbol sizes count 8-bit bytes, as every other size in the object does.
+    std::optional<int64_t> Words = parseSignedInteger(Lexer);
+    if (!Words)
+      return Error(ValueLoc, "expected size in words after label"),
+             ParseStatus::Failure;
+    if (*Words < 0 || !isUInt<32>(*Words * 4))
+      return Error(ValueLoc, ".size value '" + std::to_string(*Words) +
+                                 "' is out of range"),
+             ParseStatus::Failure;
+    Parser.eatToEndOfStatement();
+    getStreamer().emitELFSize(Sym,
+                              MCConstantExpr::create(*Words * 4, getContext()));
+    return ParseStatus::Success;
+  }
+
+  // .type: an optional GNU-style '@' or '%' prefix, then the type name.
+  if (Lexer.is(AsmToken::At) || Lexer.is(AsmToken::Percent))
+    Lexer.Lex();
+  std::optional<MCSymbolAttr> Type;
+  if (Lexer.is(AsmToken::Identifier))
+    Type = StringSwitch<std::optional<MCSymbolAttr>>(
+               Lexer.getTok().getIdentifier())
+               .Case("function", MCSA_ELF_TypeFunction)
+               .Case("object", MCSA_ELF_TypeObject)
+               .Case("notype", MCSA_ELF_TypeNoType)
+               .Default(std::nullopt);
+  if (!Type)
+    return Error(ValueLoc, "expected function, object or notype after label"),
+           ParseStatus::Failure;
+  Lexer.Lex();
+  Parser.eatToEndOfStatement();
+  getStreamer().emitSymbolAttribute(Sym, *Type);
   return ParseStatus::Success;
 }
 

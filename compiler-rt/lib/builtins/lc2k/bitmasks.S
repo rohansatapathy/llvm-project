@@ -10,6 +10,7 @@
 # rather than 2147483648, since .fill only accepts values that fit a
 # signed 32-bit integer.
 	.globl	__lc2k_bitmasks
+	.type	__lc2k_bitmasks, @object
 __lc2k_bitmasks	.fill	1
 	.fill	2
 	.fill	4
@@ -42,3 +43,4 @@ __lc2k_bitmasks	.fill	1
 	.fill	536870912
 	.fill	1073741824
 	.fill	-2147483648
+	.size	__lc2k_bitmasks, 32
